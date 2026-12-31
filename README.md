@@ -17,7 +17,7 @@ Para detener los servicios: `docker compose down`. Los datos de desarrollo perma
 
 ## Producción en la VPS
 
-La configuración de producción construye dos imágenes, una para Nuxt y otra para Django, y usa Caddy como proxy HTTPS. El código se despliega desde Git; las imágenes se construyen en la VPS y no se publican automáticamente en ningún registro.
+La aplicación usa imágenes separadas para Nuxt y Django, y Caddy como proxy HTTPS. Puedes construirlas en la VPS o publicarlas con GitHub Actions y desplegarlas automáticamente como se describe abajo.
 
 ### Antes de iniciar
 
@@ -37,6 +37,25 @@ docker compose -f compose.prod.yaml exec backend python manage.py createsuperuse
 El segundo comando solo se necesita una vez para crear tu usuario privado. Usa una contraseña larga y única, mantén actualizados el sistema y Docker, y restringe el acceso SSH de la VPS. Las migraciones se aplican al iniciar Django. Si el DNS y los puertos están correctamente configurados, Caddy solicita y renueva el certificado HTTPS y redirige HTTP a HTTPS. Abre `https://tu-dominio` y el panel privado en `https://tu-dominio/admin/`.
 
 Para actualizar el código después de obtener los cambios de Git, vuelve a ejecutar `docker compose -f compose.prod.yaml up --build -d`. Para ver registros usa `docker compose -f compose.prod.yaml logs -f`; para detener los servicios usa `docker compose -f compose.prod.yaml down`. Desarrollo y producción comparten el nombre de proyecto predeterminado: detén uno antes de iniciar el otro, o utiliza nombres de proyecto diferentes.
+
+### Publicación y despliegue con GitHub Actions
+
+El flujo de `.github/workflows/deploy.yml` se ejecuta en cada cambio de `main`, en solicitudes de cambios y manualmente. Primero comprueba las migraciones, ejecuta las pruebas de Django y verifica y construye Nuxt. En `main`, si todo pasa, publica imágenes para `linux/amd64` y `linux/arm64` en GitHub Container Registry (GHCR), con la etiqueta del commit y `latest`. Las solicitudes de cambios solo ejecutan comprobaciones. El despliegue no está activado hasta completar la configuración siguiente.
+
+1. Prepara la VPS: configura el DNS y los puertos 80/443 como se indica arriba, instala Docker y Docker Compose (versión 2.20 o posterior), y crea una carpeta persistente, por ejemplo `/opt/rifa-lorencita`, propiedad del usuario de despliegue. Copia `.env.example` allí como `.env` y configura `APP_DOMAIN`, `DJANGO_SECRET_KEY` y `WHATSAPP_NUMBER`. El usuario SSH necesita permisos para ejecutar Docker; pertenecer al grupo `docker` equivale a disponer de acceso de administrador al servidor. Usa una cuenta y una clave dedicadas para este despliegue.
+2. Sube estos cambios a `main` con `DEPLOY_ENABLED` todavía sin configurar y espera a que Actions publique las imágenes. GHCR crea los paquetes privados por defecto. Después, autoriza en la VPS la descarga de ambos paquetes: usa un token **classic** con permiso `read:packages` y acceso a los paquetes. Para evitar guardarlo en el historial, ejecuta `read -rs GHCR_TOKEN`, pega el token y pulsa Enter; después ejecuta `printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u TU_USUARIO --password-stdin` y finalmente `unset GHCR_TOKEN`. Si haces públicos los dos paquetes, el inicio de sesión no es necesario. La autenticación debe estar disponible para el mismo usuario que ejecuta Docker por SSH. [Documentación de GitHub sobre GHCR](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry).
+3. En GitHub, abre **Settings → Secrets and variables → Actions** del repositorio. Agrega estos secretos: `VPS_HOST` (dominio o IPv4), `VPS_USER`, `VPS_SSH_KEY` (clave privada SSH dedicada) y `VPS_KNOWN_HOSTS` (línea completa de `known_hosts` del servidor, incluida la forma `[host]:puerto` si no es el puerto 22). Obtén y verifica la huella de la clave del servidor por un canal confiable antes de guardarla; no aceptes una clave sin verificarla.
+4. En la pestaña **Variables**, configura `DEPLOY_ENABLED` como `true`. Opcionalmente configura `DEPLOY_PATH` con la ruta absoluta de la carpeta de la VPS y `VPS_PORT` si SSH no usa el puerto 22. Si no los defines, se usan `/opt/rifa-lorencita` y `22`.
+5. Sube estos cambios a `main` o ejecuta el flujo manualmente desde **Actions**. Cada ejecución que pase las comprobaciones descargará exactamente las dos imágenes del commit, actualizará los contenedores y aplicará las migraciones. La VPS necesita conexión a GHCR y acceso SSH desde los ejecutores de GitHub. Las imágenes y la carpeta `.env` no incluyen el Excel, la base ni los comprobantes.
+
+El flujo copia `compose.prod.yaml` y `Caddyfile` a la carpeta de despliegue y guarda las etiquetas activas en `.images.env`; no elimina los volúmenes. Para consultar los contenedores o registros en la VPS, usa la misma carpeta y los dos archivos de entorno:
+
+```bash
+docker compose --env-file .env --env-file .images.env -f compose.prod.yaml ps
+docker compose --env-file .env --env-file .images.env -f compose.prod.yaml logs -f
+```
+
+La primera vez crea el usuario administrador con `docker compose --env-file .env --env-file .images.env -f compose.prod.yaml exec backend python manage.py createsuperuser`. Para una instalación ya existente, usa la **misma carpeta y nombre de proyecto Compose** para conservar el volumen anterior; antes verifica el nombre del volumen y realiza una copia de seguridad. Una migración o despliegue fallido requiere revisar los registros y puede necesitar restauración manual: no hay reversión automática de base de datos. Mantén copias verificadas antes de desplegar cambios incompatibles.
 
 ### Datos y copias de seguridad
 

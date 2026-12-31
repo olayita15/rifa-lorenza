@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import fotoLorencita from '~/assets/images/lorencita-y-su-humano.png'
 type Boleta = { numero: string; estado: 'disponible' | 'reservada' | 'comprada' }
 type Respuesta = { id: number; boletas: string[] }
 const config = useRuntimeConfig()
@@ -106,13 +107,18 @@ async function enviar() {
         <a href="/" class="flex items-center gap-2.5 font-extrabold tracking-tight"><span class="grid size-10 place-items-center rounded-2xl bg-[#e3eadc] text-xl" aria-hidden="true">🐾</span><span>Rifa Lorencita</span></a>
         <span class="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#697765] shadow-sm">Para Lorencita ♥</span>
       </header>
-      <section class="mt-5 flex flex-col gap-6 sm:mt-12 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p class="mb-3 text-xs font-bold uppercase tracking-[.2em] text-[#899b7d]">Una patita a la vez</p>
-          <h1 class="text-4xl font-extrabold leading-[1.05] tracking-tight sm:text-6xl">Elige tu <span class="text-[#78936c]">número.</span></h1>
-          <p class="mt-3 text-sm text-[#7c8178]">Tu suerte también ayuda 🐶</p>
+      <section class="mt-5 sm:mt-10" aria-label="Rifa para Lorencita">
+        <div class="flex items-center justify-between gap-2 sm:gap-8">
+          <div class="min-w-0 flex-1 py-3">
+            <p class="mb-3 text-[10px] font-bold uppercase tracking-[.16em] text-[#899b7d] sm:text-xs sm:tracking-[.2em]">Una patita a la vez</p>
+            <h1 class="text-3xl font-extrabold leading-[1.05] tracking-tight sm:text-6xl">Elige tu <span class="text-[#78936c]">número.</span></h1>
+            <p class="mt-3 text-sm text-[#7c8178]">Tu suerte también ayuda 🐶</p>
+            <div class="mt-4 flex items-center gap-2 text-xs font-medium text-[#7c8178]"><span class="size-2 rounded-full bg-[#87aa76]" /> {{ disponibles.length }} disponibles</div>
+          </div>
+          <div class="relative h-44 w-[43%] max-w-44 shrink-0 overflow-hidden rounded-[2rem] bg-[#e8efe3] sm:h-72 sm:w-72 sm:max-w-none sm:rounded-[3rem]">
+            <img :src="fotoLorencita" alt="Lorencita en brazos de su compañero" class="h-full w-full object-contain object-bottom" fetchpriority="high" />
+          </div>
         </div>
-        <div class="flex items-center gap-2 text-xs font-medium text-[#7c8178]"><span class="size-2 rounded-full bg-[#87aa76]" /> {{ disponibles.length }} disponibles</div>
       </section>
       <div v-if="solicitud" class="mt-7 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#eaf2e5] p-4 text-sm text-[#536e49]" role="status"><span>Solicitud #{{ solicitud.id }} · Pendiente</span><a :href="enlaceWhatsapp" target="_blank" rel="noopener noreferrer" class="font-bold underline">Enviar por WhatsApp ↗</a></div>
       <section class="mt-8 sm:mt-10" aria-label="Boletas de la rifa">
