@@ -1,0 +1,15 @@
+node_modules
+.nuxt
+.output
+.data
+.git
+.env
+.env.*
+npm-debug.log*
+*.xlsx
+*.xls
+*.sqlite3*
+*.db
+*.sql
+*.sql.gz
+*.bak

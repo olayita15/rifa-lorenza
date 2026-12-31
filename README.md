@@ -1,0 +1,88 @@
+# Rifa Lorencita
+
+Aplicación para la rifa del 000 al 999. Nuxt muestra las boletas y distingue las disponibles, reservadas y vendidas; las personas pueden seleccionarlas y enviar una solicitud con sus datos y un comprobante opcional. Django administra las solicitudes, registros y comprobantes. La API pública de consulta entrega únicamente número y estado.
+
+## Desarrollo con Docker
+
+Necesitas Docker y Docker Compose. Desde la raíz:
+
+```bash
+docker compose up --build -d
+docker compose exec backend python manage.py createsuperuser
+```
+
+Abre http://localhost:3001 para ver las boletas y http://localhost:3001/admin/ para iniciar sesión. Las migraciones crean automáticamente las 1.000 boletas disponibles. En el panel, entra en «Personas» y agrega a cada comprador con su nombre y teléfono o usuario de WhatsApp. En el mismo formulario puedes seleccionar una o varias boletas disponibles y subir comprobantes (JPG, PNG o PDF de hasta 5 MB cada uno). Las nuevas selecciones quedan compradas; puedes agregar más boletas y comprobantes después. Al retirar un número de la selección, vuelve a estar disponible. Desde «Boletas» puedes consultar o cambiar individualmente el estado a disponible, reservada o comprada; una boleta reservada o comprada debe tener persona asignada. Los comprobantes son opcionales y solo se descargan desde el panel privado.
+
+Para detener los servicios: `docker compose down`. Los datos de desarrollo permanecen en el volumen `django_dev_data`. Al cambiar dependencias o archivos que no están montados, reconstruye con `docker compose up --build -d`.
+
+## Producción en la VPS
+
+La configuración de producción construye dos imágenes, una para Nuxt y otra para Django, y usa Caddy como proxy HTTPS. El código se despliega desde Git; las imágenes se construyen en la VPS y no se publican automáticamente en ningún registro.
+
+### Antes de iniciar
+
+- Apunta un registro DNS `A` del dominio o subdominio a la dirección IPv4 pública de la VPS. Configura un registro `AAAA` solo si la VPS tiene IPv6 accesible.
+- Instala Docker, Docker Compose y Git en la VPS. Asegúrate de que los puertos TCP 80 y 443 estén libres y permitidos en el cortafuegos y en el proveedor de la VPS. Si ya hay otro sitio usando esos puertos, adapta la configuración antes de iniciar.
+- Copia el proyecto a la VPS, por ejemplo clonando su repositorio privado. Copia `.env.example` a `.env` y edítalo: escribe el dominio real sin `https://` en `APP_DOMAIN`, una clave única y larga en `DJANGO_SECRET_KEY` y, si cambia, el número de WhatsApp con indicativo de país. Puedes generar la clave con `openssl rand -hex 48`. Nunca subas `.env` a Git.
+
+### Iniciar y actualizar
+
+Desde la raíz del proyecto en la VPS:
+
+```bash
+docker compose -f compose.prod.yaml up --build -d
+docker compose -f compose.prod.yaml exec backend python manage.py createsuperuser
+```
+
+El segundo comando solo se necesita una vez para crear tu usuario privado. Usa una contraseña larga y única, mantén actualizados el sistema y Docker, y restringe el acceso SSH de la VPS. Las migraciones se aplican al iniciar Django. Si el DNS y los puertos están correctamente configurados, Caddy solicita y renueva el certificado HTTPS y redirige HTTP a HTTPS. Abre `https://tu-dominio` y el panel privado en `https://tu-dominio/admin/`.
+
+Para actualizar el código después de obtener los cambios de Git, vuelve a ejecutar `docker compose -f compose.prod.yaml up --build -d`. Para ver registros usa `docker compose -f compose.prod.yaml logs -f`; para detener los servicios usa `docker compose -f compose.prod.yaml down`. Desarrollo y producción comparten el nombre de proyecto predeterminado: detén uno antes de iniciar el otro, o utiliza nombres de proyecto diferentes.
+
+### Datos y copias de seguridad
+
+La base SQLite y los comprobantes viven en el volumen Docker `django_prod_data`, separado del código y los contenedores. El certificado de Caddy se guarda en `caddy_data`. **Haz copias periódicas y comprueba que puedes restaurarlas**, incluyendo la base y los comprobantes. Para una copia consistente de SQLite, detén los servicios antes de copiar el volumen. No ejecutes `docker compose down -v` si quieres conservar los datos.
+
+La base de producción es independiente de la base local y empieza vacía. El Excel de compradores se excluye de Git y de las imágenes: transfiérelo de forma segura a tu equipo y súbelo desde **Personas → Importar Excel** en el administrador de producción. Los comprobantes existentes no están incluidos en el Excel y deben respaldarse o transferirse por separado.
+
+Caddy limita las peticiones a 6 MB y proporciona HTTPS. Django exige protección CSRF para las reservas y limita por dirección IP a 10 intentos por ventana de 15 minutos tanto para solicitudes como para el inicio de sesión, por separado. El límite se comparte entre los procesos y puede afectar a personas que comparten conexión. Una solicitud todavía puede reservar muchas boletas: supervisa las reservas pendientes y considera una verificación antibots antes de anunciar la web.
+
+La auditoría de npm del 31 de diciembre de 2026 aún informa 11 avisos moderados y uno alto en dependencias transitivas. El aviso alto corresponde a `tar`, usado durante la construcción y no incluido como dependencia en la imagen de ejecución verificada. Revisa las actualizaciones y los avisos antes de publicar; no se ha forzado una versión incompatible para ocultarlos.
+
+## Comprobaciones
+
+Con el entorno de desarrollo levantado:
+
+```bash
+docker compose exec backend python manage.py test
+docker compose exec frontend npm run typecheck
+docker compose exec frontend npm run build
+```
+
+El backend usa Django con Django Unfold para el panel de administración, SQLite, Gunicorn y WhiteNoise. El frontend usa Nuxt, TypeScript, Tailwind CSS y DaisyUI, con VeeValidate y Yup disponibles para formularios y validación. La página pública permite solicitar boletas. Al enviar el formulario quedan reservadas y se abre la opción de enviar un mensaje preparado por WhatsApp al número configurado. El mensaje solo se envía cuando el visitante confirma en WhatsApp; los archivos no se adjuntan automáticamente. Las reservas no vencen automáticamente: revísalas desde el panel.
+
+
+## Solicitudes y aprobación
+
+La persona selecciona números disponibles, introduce nombre y contacto y puede adjuntar un comprobante. El servidor reserva todos los números seleccionados en una sola operación y rechaza la solicitud completa si alguno ya está ocupado. Después se ofrece un enlace de WhatsApp con el mensaje preparado para el número `573225928238`; puede modificarse con la variable `NUXT_PUBLIC_WHATSAPP_NUMBER` del servicio frontend y reiniciando el contenedor. El enlace abre WhatsApp, no envía mensajes automáticamente ni adjunta archivos.
+
+En el panel, entra en **Solicitudes**, revisa la persona y el comprobante, selecciona la solicitud y elige la acción **Aprobar solicitudes seleccionadas** o **Rechazar solicitudes seleccionadas y liberar boletas**. Aprobar marca los números como comprados; rechazar los libera. Si el comprobante llega por WhatsApp, puedes añadirlo desde la ficha de la persona antes de aprobar. Las solicitudes sin resolver conservan su reserva hasta que se procesen.
+
+La recepción de solicitudes es pública. Los comprobantes se limitan a 5 MB y su descarga requiere acceso autorizado al panel. La firma del archivo se revisa tanto en el formulario público como en el administrador; esa comprobación no reemplaza un antivirus.
+
+Si un número deja de estar disponible antes de guardar, el formulario público indica cuáles son y permite retirarlos o buscar otros conservando los datos y el comprobante seleccionados. En el panel de administración también se indican los números ocupados y se conservan el nombre, el contacto y las demás boletas seleccionadas; si se había elegido un comprobante, el navegador exige seleccionarlo nuevamente después de un error de validación.
+
+## Elegir números al azar
+
+La herramienta está disponible para usuarios de administración con permiso para modificar boletas. Inicia sesión en `/admin/` y abre la página principal en el mismo navegador para verla en el frontend: indica la cantidad y pulsa «Elegir números». También aparece en el formulario de una persona en el panel de Django. Los números aleatorios se suman a la selección existente y se escogen de las boletas disponibles en ese momento. Elegirlos no los reserva; deben guardarse o enviarse mediante el proceso habitual, que vuelve a comprobar la disponibilidad.
+
+## Categoría para los premios
+
+En **Personas**, la categoría se calcula según las boletas compradas asociadas a cada registro: con una o dos, «Premio principal»; con tres o más, «Tres premios»; sin compras aprobadas, «Sin compra aprobada». Las reservas no cuentan hasta que se aprueben. El listado permite filtrar por categoría y la ficha muestra el número de compras y la categoría actual.
+
+Cada solicitud pública crea una ficha de persona independiente, incluso si el comprador ya había enviado otra. Para que el cálculo acumule compras de una misma persona, revisa los registros y asigna las boletas aprobadas a una misma ficha desde **Boletas**. Los comprobantes y solicitudes permanecen vinculados a su ficha original.
+
+## Importar compras en Excel
+
+En el panel de Django, entra en **Personas → Importar Excel** y sube un archivo `.xlsx` de máximo 1 MB. Debe tener las columnas `nombre`, `contacto` y `boleta`, con una boleta por fila; repite nombre y contacto cuando la persona tenga varias. Usa texto para el contacto y números entre 000 y 999 para las boletas. El importador marca las boletas como compradas, detecta conflictos y no guarda nada si hay errores. Repetir el mismo archivo no duplica las compras.
+
+Los archivos privados de compradores se guardan fuera de Git y de las imágenes Docker; consérvalos de forma segura. No se incorpora ninguna compra personal automáticamente al crear una base nueva: importa el Excel desde el administrador.

@@ -1,0 +1,13 @@
+{% extends "admin/base_site.html" %}
+{% block content %}
+<div class="max-w-2xl rounded-xl border border-base-200 bg-white p-6 shadow-sm dark:border-base-800 dark:bg-base-900">
+  <h1 class="mb-3 text-xl font-semibold">Importar compras desde Excel</h1>
+  <p class="mb-4 text-sm">Usa un archivo .xlsx con las columnas <strong>nombre</strong>, <strong>contacto</strong> y <strong>boleta</strong>, una boleta por fila. Las compras se marcarán como vendidas.</p>
+  <p class="mb-4 text-sm">Si una boleta ya pertenece a otra persona, no se importará ningún registro.</p>
+  <form method="post" enctype="multipart/form-data">{% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit" class="mt-4 rounded-lg bg-primary-600 px-4 py-2 font-semibold text-white">Importar compras</button>
+    <a href="{% url 'admin:boletas_persona_changelist' %}" class="ml-4 underline">Cancelar</a>
+  </form>
+</div>
+{% endblock %}

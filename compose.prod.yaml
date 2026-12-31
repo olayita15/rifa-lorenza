@@ -1,0 +1,45 @@
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Configura APP_DOMAIN en .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    restart: unless-stopped
+  frontend:
+    image: rifa-lorencita-frontend:local
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    environment:
+      NODE_ENV: production
+      NUXT_BACKEND_URL: http://backend:8000
+      NUXT_PUBLIC_WHATSAPP_NUMBER: ${WHATSAPP_NUMBER:-573225928238}
+    depends_on:
+      - backend
+    restart: unless-stopped
+  backend:
+    image: rifa-lorencita-backend:local
+    build: ./backend
+    command: sh -c "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --access-logfile -"
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Configura DJANGO_SECRET_KEY en .env}
+      DJANGO_ALLOWED_HOSTS: ${APP_DOMAIN:?Configura APP_DOMAIN en .env}
+      DJANGO_CSRF_TRUSTED_ORIGINS: https://${APP_DOMAIN:?Configura APP_DOMAIN en .env}
+      DJANGO_TRUST_PROXY_CLIENT_IP: "true"
+      DJANGO_DB_PATH: /data/db.sqlite3
+      DJANGO_MEDIA_ROOT: /data/media
+    volumes:
+      - django_prod_data:/data
+    restart: unless-stopped
+volumes:
+  django_prod_data:
+  caddy_data:
+  caddy_config:
