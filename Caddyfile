@@ -12,3 +12,8 @@
         header_up X-Real-IP {remote_host}
     }
 }
+
+www.{$APP_DOMAIN} {
+    header Strict-Transport-Security "max-age=3600"
+    redir https://{$APP_DOMAIN}{uri} 308
+}

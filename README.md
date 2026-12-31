@@ -17,12 +17,12 @@ Para detener los servicios: `docker compose down`. Los datos de desarrollo perma
 
 ## Producción en la VPS
 
-La aplicación usa imágenes separadas para Nuxt y Django, y Caddy como proxy HTTPS. Puedes construirlas en la VPS o publicarlas con GitHub Actions y desplegarlas automáticamente como se describe abajo.
+La aplicación usa imágenes separadas para Nuxt y Django. En esta VPS, `compose.traefik.yaml` utiliza el Traefik existente mediante la red externa `platform-infra_edge`; no abre puertos ni modifica los demás servicios. El archivo alternativo `compose.prod.yaml` usa Caddy y solo sirve en una instalación donde estén libres los puertos 80 y 443.
 
 ### Antes de iniciar
 
-- Apunta un registro DNS `A` del dominio o subdominio a la dirección IPv4 pública de la VPS. Configura un registro `AAAA` solo si la VPS tiene IPv6 accesible.
-- Instala Docker, Docker Compose y Git en la VPS. Asegúrate de que los puertos TCP 80 y 443 estén libres y permitidos en el cortafuegos y en el proveedor de la VPS. Si ya hay otro sitio usando esos puertos, adapta la configuración antes de iniciar.
+- En DNS, apunta un registro `A` para `rifalorenza.io` a la IPv4 pública de la VPS y configura `www` como `CNAME` hacia `rifalorenza.io`. Configura registros `AAAA` solo si la VPS tiene IPv6 accesible. Traefik redirige `www.rifalorenza.io` a `https://rifalorenza.io`, conservando la ruta y los parámetros.
+- Instala Docker, Docker Compose y Git en la VPS. Asegúrate de que Traefik ya esté conectado a `platform-infra_edge`, que el proveedor Docker esté habilitado y que los puertos TCP 80 y 443 estén permitidos en el cortafuegos y en el proveedor de la VPS. Esta configuración espera los entrypoints `web` y `websecure` y el resolvedor `letsencrypt`.
 - Copia el proyecto a la VPS, por ejemplo clonando su repositorio privado. Copia `.env.example` a `.env` y edítalo: escribe el dominio real sin `https://` en `APP_DOMAIN`, una clave única y larga en `DJANGO_SECRET_KEY` y, si cambia, el número de WhatsApp con indicativo de país. Puedes generar la clave con `openssl rand -hex 48`. Nunca subas `.env` a Git.
 
 ### Iniciar y actualizar
@@ -30,13 +30,13 @@ La aplicación usa imágenes separadas para Nuxt y Django, y Caddy como proxy HT
 Desde la raíz del proyecto en la VPS:
 
 ```bash
-docker compose -f compose.prod.yaml up --build -d
-docker compose -f compose.prod.yaml exec backend python manage.py createsuperuser
+docker compose -f compose.traefik.yaml up --build -d
+docker compose -f compose.traefik.yaml exec backend python manage.py createsuperuser
 ```
 
-El segundo comando solo se necesita una vez para crear tu usuario privado. Usa una contraseña larga y única, mantén actualizados el sistema y Docker, y restringe el acceso SSH de la VPS. Las migraciones se aplican al iniciar Django. Si el DNS y los puertos están correctamente configurados, Caddy solicita y renueva el certificado HTTPS y redirige HTTP a HTTPS. Abre `https://tu-dominio` y el panel privado en `https://tu-dominio/admin/`.
+El segundo comando solo se necesita una vez para crear tu usuario privado. Usa una contraseña larga y única, mantén actualizados el sistema y Docker, y restringe el acceso SSH de la VPS. Las migraciones se aplican al iniciar Django. Si el DNS, los entrypoints y el resolvedor están correctamente configurados, el Traefik existente solicita y renueva certificados HTTPS para ambos nombres y redirige HTTP a HTTPS. No detengas ni reemplaces el Traefik compartido. Abre `https://tu-dominio` y el panel privado en `https://tu-dominio/admin/`.
 
-Para actualizar el código después de obtener los cambios de Git, vuelve a ejecutar `docker compose -f compose.prod.yaml up --build -d`. Para ver registros usa `docker compose -f compose.prod.yaml logs -f`; para detener los servicios usa `docker compose -f compose.prod.yaml down`. Desarrollo y producción comparten el nombre de proyecto predeterminado: detén uno antes de iniciar el otro, o utiliza nombres de proyecto diferentes.
+Para actualizar el código después de obtener los cambios de Git, vuelve a ejecutar `docker compose -f compose.traefik.yaml up --build -d`. Para ver registros usa `docker compose -f compose.traefik.yaml logs -f`; para detener solo los servicios de la rifa usa `docker compose -f compose.traefik.yaml down`. Desarrollo y producción comparten el nombre de proyecto predeterminado: detén uno antes de iniciar el otro, o utiliza nombres de proyecto diferentes.
 
 ### Publicación y despliegue con GitHub Actions
 
@@ -48,22 +48,22 @@ El flujo de `.github/workflows/deploy.yml` se ejecuta en cada cambio de `main`, 
 4. En la pestaña **Variables**, configura `DEPLOY_ENABLED` como `true`. Opcionalmente configura `DEPLOY_PATH` con la ruta absoluta de la carpeta de la VPS y `VPS_PORT` si SSH no usa el puerto 22. Si no los defines, se usan `/opt/rifa-lorencita` y `22`.
 5. Sube estos cambios a `main` o ejecuta el flujo manualmente desde **Actions**. Cada ejecución que pase las comprobaciones descargará exactamente las dos imágenes del commit, actualizará los contenedores y aplicará las migraciones. La VPS necesita conexión a GHCR y acceso SSH desde los ejecutores de GitHub. Las imágenes y la carpeta `.env` no incluyen el Excel, la base ni los comprobantes.
 
-El flujo copia `compose.prod.yaml` y `Caddyfile` a la carpeta de despliegue y guarda las etiquetas activas en `.images.env`; no elimina los volúmenes. Para consultar los contenedores o registros en la VPS, usa la misma carpeta y los dos archivos de entorno:
+La web, las solicitudes a la API y el administrador usan el dominio principal `https://rifalorenza.io`; las cookies de sesión y CSRF son seguras en producción. El límite de solicitudes agrupa a los visitantes por IP; establece `TRAEFIK_TRUST_CLIENT_IP=true` en `.env` solo después de comprobar que Traefik elimina cabeceras de cliente falsificadas y que sus opciones de `forwardedHeaders` no confían en clientes arbitrarios. Con el valor predeterminado `false`, el límite puede agrupar a todos los visitantes tras el proxy. El flujo copia `compose.traefik.yaml` a la carpeta de despliegue y guarda las etiquetas activas en `.images.env`; no elimina los volúmenes. Para consultar los contenedores o registros en la VPS, usa la misma carpeta y los dos archivos de entorno:
 
 ```bash
-docker compose --env-file .env --env-file .images.env -f compose.prod.yaml ps
-docker compose --env-file .env --env-file .images.env -f compose.prod.yaml logs -f
+docker compose --env-file .env --env-file .images.env -f compose.traefik.yaml ps
+docker compose --env-file .env --env-file .images.env -f compose.traefik.yaml logs -f
 ```
 
-La primera vez crea el usuario administrador con `docker compose --env-file .env --env-file .images.env -f compose.prod.yaml exec backend python manage.py createsuperuser`. Para una instalación ya existente, usa la **misma carpeta y nombre de proyecto Compose** para conservar el volumen anterior; antes verifica el nombre del volumen y realiza una copia de seguridad. Una migración o despliegue fallido requiere revisar los registros y puede necesitar restauración manual: no hay reversión automática de base de datos. Mantén copias verificadas antes de desplegar cambios incompatibles.
+La primera vez crea el usuario administrador con `docker compose --env-file .env --env-file .images.env -f compose.traefik.yaml exec backend python manage.py createsuperuser`. Para una instalación ya existente, usa la **misma carpeta y nombre de proyecto Compose** para conservar el volumen anterior; antes verifica el nombre del volumen y realiza una copia de seguridad. Una migración o despliegue fallido requiere revisar los registros y puede necesitar restauración manual: no hay reversión automática de base de datos. Mantén copias verificadas antes de desplegar cambios incompatibles.
 
 ### Datos y copias de seguridad
 
-La base SQLite y los comprobantes viven en el volumen Docker `django_prod_data`, separado del código y los contenedores. El certificado de Caddy se guarda en `caddy_data`. **Haz copias periódicas y comprueba que puedes restaurarlas**, incluyendo la base y los comprobantes. Para una copia consistente de SQLite, detén los servicios antes de copiar el volumen. No ejecutes `docker compose down -v` si quieres conservar los datos.
+La base SQLite y los comprobantes viven en el volumen Docker `django_prod_data`, separado del código y los contenedores. Los certificados pertenecen al Traefik existente y deben respaldarse con la infraestructura que lo administra. **Haz copias periódicas y comprueba que puedes restaurarlas**, incluyendo la base y los comprobantes. Para una copia consistente de SQLite, detén los servicios antes de copiar el volumen. No ejecutes `docker compose down -v` si quieres conservar los datos.
 
 La base de producción es independiente de la base local y empieza vacía. El Excel de compradores se excluye de Git y de las imágenes: transfiérelo de forma segura a tu equipo y súbelo desde **Personas → Importar Excel** en el administrador de producción. Los comprobantes existentes no están incluidos en el Excel y deben respaldarse o transferirse por separado.
 
-Caddy limita las peticiones a 6 MB y proporciona HTTPS. Django exige protección CSRF para las reservas y limita por dirección IP a 10 intentos por ventana de 15 minutos tanto para solicitudes como para el inicio de sesión, por separado. El límite se comparte entre los procesos y puede afectar a personas que comparten conexión. Una solicitud todavía puede reservar muchas boletas: supervisa las reservas pendientes y considera una verificación antibots antes de anunciar la web.
+Traefik limita las peticiones de la aplicación a 6 MiB y proporciona HTTPS. Django exige protección CSRF para las reservas y limita por dirección IP a 10 intentos por ventana de 15 minutos tanto para solicitudes como para el inicio de sesión, por separado. El límite se comparte entre los procesos y puede afectar a personas que comparten conexión. Una solicitud todavía puede reservar muchas boletas: supervisa las reservas pendientes y considera una verificación antibots antes de anunciar la web.
 
 La auditoría de npm del 31 de diciembre de 2026 aún informa 11 avisos moderados y uno alto en dependencias transitivas. El aviso alto corresponde a `tar`, usado durante la construcción y no incluido como dependencia en la imagen de ejecución verificada. Revisa las actualizaciones y los avisos antes de publicar; no se ha forzado una versión incompatible para ocultarlos.
 

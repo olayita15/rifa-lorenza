@@ -9,17 +9,16 @@ stage="$directory/.deploy-$revision"
 cd "$directory"
 unset FRONTEND_IMAGE BACKEND_IMAGE
 test -f .env || { echo 'Falta el archivo .env de producción.' >&2; exit 1; }
-test -f "$stage/compose.prod.yaml" && test -f "$stage/Caddyfile"
+test -f "$stage/compose.traefik.yaml"
 
 # Antes de sustituir la configuración comprueba que se pueden descargar ambas imágenes.
 cat > .images.next.env <<END
 FRONTEND_IMAGE=$prefix-frontend:$revision
 BACKEND_IMAGE=$prefix-backend:$revision
 END
-docker compose --project-directory "$directory" --env-file .env --env-file .images.next.env -f "$stage/compose.prod.yaml" pull frontend backend
-cp "$stage/compose.prod.yaml" compose.prod.yaml
-cp "$stage/Caddyfile" Caddyfile
-compose=(docker compose --env-file .env --env-file .images.next.env -f compose.prod.yaml)
+docker compose --project-directory "$directory" --env-file .env --env-file .images.next.env -f "$stage/compose.traefik.yaml" pull frontend backend
+cp "$stage/compose.traefik.yaml" compose.traefik.yaml
+compose=(docker compose --env-file .env --env-file .images.next.env -f compose.traefik.yaml)
 "${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 120
 
 # Django puede tardar unos segundos en terminar las migraciones.

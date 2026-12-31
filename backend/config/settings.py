@@ -30,9 +30,9 @@ CSRF_COOKIE_SECURE = not DEBUG
 SECURE_SSL_REDIRECT = not DEBUG
 SECURE_HSTS_SECONDS = 3600 if not DEBUG else 0
 SESSION_COOKIE_AGE = 8 * 60 * 60
-# Activar solo detrás de Caddy, que reemplaza X-Real-IP con la IP del cliente.
+# Activar solo si el proxy reemplaza las cabeceras de IP no confiables.
 TRUST_PROXY_CLIENT_IP = os.environ.get('DJANGO_TRUST_PROXY_CLIENT_IP', 'false').lower() == 'true'
-# Nuxt solo es accesible desde Caddy en producción, que valida el Host público.
+# Nuxt debe recibir tráfico solo desde el proxy de confianza en producción.
 USE_X_FORWARDED_HOST = True
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 

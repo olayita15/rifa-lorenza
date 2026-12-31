@@ -1,0 +1,67 @@
+# Usa el Traefik ya existente en la VPS; no publica puertos del host.
+services:
+  frontend:
+    image: ${FRONTEND_IMAGE:-rifa-lorencita-frontend:local}
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    environment:
+      NODE_ENV: production
+      NUXT_BACKEND_URL: http://backend:8000
+      NUXT_PUBLIC_WHATSAPP_NUMBER: ${WHATSAPP_NUMBER:-573225928238}
+    depends_on:
+      - backend
+    networks:
+      - default
+      - edge
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-platform-infra_edge}
+      - traefik.http.services.rifa-lorencita.loadbalancer.server.port=3000
+      - traefik.http.routers.rifa-lorencita.rule=Host(`${APP_DOMAIN:?Configura APP_DOMAIN en .env}`)
+      - traefik.http.routers.rifa-lorencita.entrypoints=websecure
+      - traefik.http.routers.rifa-lorencita.tls.certresolver=letsencrypt
+      - traefik.http.routers.rifa-lorencita.service=rifa-lorencita
+      - traefik.http.routers.rifa-lorencita.middlewares=rifa-lorencita-seguridad,rifa-lorencita-limite
+      - traefik.http.routers.rifa-lorencita-www.rule=Host(`www.${APP_DOMAIN:?Configura APP_DOMAIN en .env}`)
+      - traefik.http.routers.rifa-lorencita-www.entrypoints=websecure
+      - traefik.http.routers.rifa-lorencita-www.tls.certresolver=letsencrypt
+      - traefik.http.routers.rifa-lorencita-www.service=rifa-lorencita
+      - traefik.http.routers.rifa-lorencita-www.middlewares=rifa-lorencita-seguridad,rifa-lorencita-www
+      - traefik.http.middlewares.rifa-lorencita-www.redirectregex.regex=^https://www[.][^/]+/(.*)
+      - traefik.http.middlewares.rifa-lorencita-www.redirectregex.replacement=https://${APP_DOMAIN}/$${1}
+      - traefik.http.middlewares.rifa-lorencita-www.redirectregex.permanent=true
+      - traefik.http.routers.rifa-lorencita-http.rule=Host(`${APP_DOMAIN}`) || Host(`www.${APP_DOMAIN}`)
+      - traefik.http.routers.rifa-lorencita-http.entrypoints=web
+      - traefik.http.routers.rifa-lorencita-http.service=rifa-lorencita
+      - traefik.http.routers.rifa-lorencita-http.middlewares=rifa-lorencita-https
+      - traefik.http.middlewares.rifa-lorencita-https.redirectscheme.scheme=https
+      - traefik.http.middlewares.rifa-lorencita-https.redirectscheme.permanent=true
+      - traefik.http.middlewares.rifa-lorencita-seguridad.headers.stsseconds=3600
+      - traefik.http.middlewares.rifa-lorencita-seguridad.headers.contenttypenosniff=true
+      - traefik.http.middlewares.rifa-lorencita-seguridad.headers.framedeny=true
+      - traefik.http.middlewares.rifa-lorencita-seguridad.headers.referrerpolicy=strict-origin-when-cross-origin
+      - traefik.http.middlewares.rifa-lorencita-limite.buffering.maxrequestbodybytes=6291456
+    restart: unless-stopped
+  backend:
+    image: ${BACKEND_IMAGE:-rifa-lorencita-backend:local}
+    build: ./backend
+    command: sh -c "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --access-logfile -"
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Configura DJANGO_SECRET_KEY en .env}
+      DJANGO_ALLOWED_HOSTS: ${APP_DOMAIN:?Configura APP_DOMAIN en .env}
+      DJANGO_CSRF_TRUSTED_ORIGINS: https://${APP_DOMAIN:?Configura APP_DOMAIN en .env}
+      DJANGO_TRUST_PROXY_CLIENT_IP: ${TRAEFIK_TRUST_CLIENT_IP:-false}
+      DJANGO_DB_PATH: /data/db.sqlite3
+      DJANGO_MEDIA_ROOT: /data/media
+    volumes:
+      - django_prod_data:/data
+    labels:
+      - traefik.enable=false
+    restart: unless-stopped
+networks:
+  edge:
+    external: true
+    name: ${TRAEFIK_NETWORK:-platform-infra_edge}
+volumes:
+  django_prod_data:

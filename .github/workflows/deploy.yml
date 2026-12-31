@@ -123,5 +123,5 @@ jobs:
           remote="$VPS_USER@$VPS_HOST"
           stage="$DEPLOY_PATH/.deploy-$COMMIT_SHA"
           ssh -i "$HOME/.ssh/rifa_deploy" -p "$VPS_PORT" -o StrictHostKeyChecking=yes "$remote" "mkdir -p '$stage'"
-          scp -i "$HOME/.ssh/rifa_deploy" -P "$VPS_PORT" -o StrictHostKeyChecking=yes compose.prod.yaml Caddyfile "$remote:$stage/"
+          scp -i "$HOME/.ssh/rifa_deploy" -P "$VPS_PORT" -o StrictHostKeyChecking=yes compose.traefik.yaml "$remote:$stage/"
           ssh -i "$HOME/.ssh/rifa_deploy" -p "$VPS_PORT" -o StrictHostKeyChecking=yes "$remote" "bash -s -- '$DEPLOY_PATH' '$IMAGE_PREFIX' '$COMMIT_SHA'" < .github/scripts/deploy.sh
