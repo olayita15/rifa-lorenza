@@ -21,11 +21,15 @@ def comprobante(request, pk):
         raise PermissionDenied
     comprobante = get_object_or_404(Comprobante, pk=pk)
     try:
-        response = FileResponse(comprobante.archivo.open('rb'), as_attachment=True, content_type='application/octet-stream')
+        extension = comprobante.archivo.name.rsplit('.', 1)[-1].lower()
+        tipos = {'pdf': 'application/pdf', 'jpg': 'image/jpeg', 'jpeg': 'image/jpeg', 'png': 'image/png'}
+        tipo = tipos.get(extension, 'application/octet-stream')
+        response = FileResponse(comprobante.archivo.open('rb'), as_attachment=extension not in tipos, content_type=tipo)
     except FileNotFoundError:
         raise Http404
     response['Cache-Control'] = 'private, no-store'
     response['Content-Security-Policy'] = "default-src 'none'; sandbox"
+    response['X-Content-Type-Options'] = 'nosniff'
     return response
 
 

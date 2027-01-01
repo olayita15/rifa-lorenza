@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
   <main class="min-h-screen bg-[#f9f7f2] text-[#292b26] pb-36">
     <div class="mx-auto max-w-5xl px-5 sm:px-8">
       <header class="flex items-center justify-between py-6 sm:py-8">
-        <a href="/" class="flex items-center gap-2.5 font-extrabold tracking-tight"><span class="grid size-10 place-items-center rounded-2xl bg-[#e3eadc] text-xl" aria-hidden="true">🐾</span><span>Rifa Lorencita</span></a>
+        <a href="/" class="flex items-center gap-2.5 font-extrabold tracking-tight"><img src="/favicon.svg" alt="" class="size-10 rounded-2xl" /><span>Rifa Lorencita</span></a>
         <span class="rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#697765] shadow-sm">Para Lorencita ♥</span>
       </header>
       <section class="mt-5 sm:mt-10" aria-label="Rifa para Lorencita">

@@ -38,7 +38,8 @@ class BoletaTests(TestCase):
         self.client.force_login(self.user)
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
-        self.assertIn('attachment', response['Content-Disposition'])
+        self.assertIn('inline', response['Content-Disposition'])
+        self.assertEqual(response['Content-Type'], 'application/pdf')
         response.close()
 
     def test_administrador_registra_varias_boletas_y_comprobante(self):
@@ -381,9 +382,36 @@ class ComprobantesAdminTests(TestCase):
         self.assertFalse(filas['Archivo en ficha'].comprobante_id)
         self.assertFalse(filas['Sin archivo'].persona_tiene_comprobante)
         detalle = self.client.get(reverse('admin:boletas_solicitud_change', args=[solicitud_manual.pk]))
-        self.assertContains(detalle, 'hay archivos en la ficha de la persona')
+        self.assertContains(detalle, 'Ver comprobante 1')
         filtrada = self.client.get(url, {'comprobante_enviado': 'si'})
         self.assertEqual([s.persona.nombre for s in filtrada.context['cl'].result_list], ['Con archivo'])
+
+    def test_adjuntar_comprobante_desde_solicitud_sin_marcar_como_enviado_por_cliente(self):
+        from .models import Solicitud
+        persona = Persona.objects.create(nombre='Cliente', contacto='12345')
+        solicitud = Solicitud.objects.create(persona=persona, numeros=['001'])
+        url = reverse('admin:boletas_solicitud_change', args=[solicitud.pk])
+        archivo = SimpleUploadedFile('pago.pdf', b'%PDF-1.4 ejemplo', content_type='application/pdf')
+        respuesta = self.client.post(url, {'nuevo_comprobante': archivo, '_save': 'Guardar'})
+        self.assertEqual(respuesta.status_code, 302)
+        comprobante = persona.comprobantes.get()
+        self.addCleanup(comprobante.archivo.delete, False)
+        solicitud.refresh_from_db()
+        self.assertIsNone(solicitud.comprobante_id)
+        self.assertContains(self.client.get(url), reverse('comprobante', args=[comprobante.pk]))
+        respuesta = self.client.get(reverse('comprobante', args=[comprobante.pk]))
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta['Content-Type'], 'application/pdf')
+        respuesta.close()
+
+    def test_rechaza_comprobante_invalido_desde_solicitud(self):
+        from .models import Solicitud
+        persona = Persona.objects.create(nombre='Cliente', contacto='12345')
+        solicitud = Solicitud.objects.create(persona=persona, numeros=['001'])
+        archivo = SimpleUploadedFile('falso.pdf', b'no es pdf', content_type='application/pdf')
+        respuesta = self.client.post(reverse('admin:boletas_solicitud_change', args=[solicitud.pk]), {'nuevo_comprobante': archivo, '_save': 'Guardar'})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertFalse(persona.comprobantes.exists())
 
 
 class NotificacionesTests(TestCase):

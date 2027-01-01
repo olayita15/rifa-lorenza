@@ -260,13 +260,33 @@ class ComprobanteSolicitudFilter(admin.SimpleListFilter):
         return queryset
 
 
+class SolicitudAdminForm(forms.ModelForm):
+    nuevo_comprobante = forms.FileField(
+        label='Añadir comprobante', required=False,
+        help_text='PDF, JPG o PNG de hasta 5 MB. Se guarda en la ficha de la persona.',
+        validators=Comprobante._meta.get_field('archivo').validators,
+        widget=forms.FileInput(attrs={'accept': '.jpg,.jpeg,.png,.pdf'}),
+    )
+
+    class Meta:
+        model = Solicitud
+        fields = ()
+
+    def clean_nuevo_comprobante(self):
+        archivo = self.cleaned_data.get('nuevo_comprobante')
+        if archivo:
+            validar_firma_comprobante(archivo)
+        return archivo
+
+
 @admin.register(Solicitud)
 class SolicitudAdmin(ModelAdmin):
+    form = SolicitudAdminForm
     list_display = ('id', 'persona', 'numeros_display', 'estado', 'comprobante_enviado', 'comprobante_en_persona', 'creada')
     list_filter = ('estado', ComprobanteSolicitudFilter)
     search_fields = ('persona__nombre', 'persona__contacto')
     readonly_fields = ('persona_enlace', 'numeros_display', 'estado', 'creada', 'comprobante_enlace')
-    fields = readonly_fields
+    fields = (*readonly_fields, 'nuevo_comprobante')
     actions = ('aprobar', 'rechazar')
 
     def get_queryset(self, request):
@@ -292,11 +312,26 @@ class SolicitudAdmin(ModelAdmin):
 
     @admin.display(description='Comprobante enviado')
     def comprobante_enlace(self, obj):
-        if obj.comprobante_id:
-            return format_html('<a href="{}">Descargar comprobante</a>', reverse('comprobante', args=[obj.comprobante_id]))
-        if obj.persona.comprobantes.exists():
-            return 'No enviado con la solicitud; hay archivos en la ficha de la persona.'
+        from django.utils.html import format_html_join
+        archivos = obj.persona.comprobantes.all()
+        if archivos:
+            return format_html_join('<br>', '<a href="{}" target="_blank" rel="noopener">Ver comprobante {}</a>',
+                                    ((reverse('comprobante', args=[archivo.pk]), indice) for indice, archivo in enumerate(archivos, 1)))
         return 'No enviado; puedes añadirlo en la ficha de la persona.'
+
+    def get_form(self, request, obj=None, **kwargs):
+        form = super().get_form(request, obj, **kwargs)
+        if not request.user.has_perm('boletas.add_comprobante'):
+            form.base_fields['nuevo_comprobante'].disabled = True
+        return form
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        archivo = form.cleaned_data.get('nuevo_comprobante')
+        if archivo:
+            if not request.user.has_perm('boletas.add_comprobante'):
+                raise PermissionDenied
+            Comprobante.objects.create(persona=obj.persona, archivo=archivo)
 
     @admin.action(description='Aprobar solicitudes seleccionadas')
     def aprobar(self, request, queryset):
