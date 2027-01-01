@@ -1,5 +1,6 @@
 {% extends "admin/change_list.html" %}
 {% block object-tools-items %}
   <a href="{% url 'admin:boletas_persona_importar' %}" class="inline-flex rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white">Importar Excel</a>
+  <a href="{% url 'admin:boletas_persona_exportar' %}" class="inline-flex rounded-lg bg-primary-600 px-4 py-2 text-sm font-semibold text-white">Exportar compras a Excel</a>
   {{ block.super }}
 {% endblock %}

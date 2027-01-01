@@ -8,8 +8,16 @@
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
     }
-    reverse_proxy frontend:3000 {
-        header_up X-Real-IP {remote_host}
+    @websocket path /ws/boletas/
+    handle @websocket {
+        reverse_proxy backend:8000 {
+            header_up X-Real-IP {remote_host}
+        }
+    }
+    handle {
+        reverse_proxy frontend:3000 {
+            header_up X-Real-IP {remote_host}
+        }
     }
 }
 

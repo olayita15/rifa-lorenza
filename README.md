@@ -63,7 +63,7 @@ La base SQLite y los comprobantes viven en el volumen Docker `django_prod_data`,
 
 La base de producción es independiente de la base local y empieza vacía. El Excel de compradores se excluye de Git y de las imágenes: transfiérelo de forma segura a tu equipo y súbelo desde **Personas → Importar Excel** en el administrador de producción. Los comprobantes existentes no están incluidos en el Excel y deben respaldarse o transferirse por separado.
 
-Traefik limita las peticiones de la aplicación a 6 MiB y proporciona HTTPS. Django exige protección CSRF para las reservas y limita por dirección IP a 10 intentos por ventana de 15 minutos tanto para solicitudes como para el inicio de sesión, por separado. El límite se comparte entre los procesos y puede afectar a personas que comparten conexión. Una solicitud todavía puede reservar muchas boletas: supervisa las reservas pendientes y considera una verificación antibots antes de anunciar la web.
+Traefik limita las peticiones HTTP de la aplicación a 6 MiB y proporciona HTTPS. Django exige protección CSRF para las reservas y limita por dirección IP a 10 intentos por ventana de 15 minutos tanto para solicitudes como para el inicio de sesión, por separado. El límite se comparte entre los procesos y puede afectar a personas que comparten conexión. Una solicitud todavía puede reservar muchas boletas: supervisa las reservas pendientes y considera una verificación antibots antes de anunciar la web.
 
 La auditoría de npm del 31 de diciembre de 2026 aún informa 11 avisos moderados y uno alto en dependencias transitivas. El aviso alto corresponde a `tar`, usado durante la construcción y no incluido como dependencia en la imagen de ejecución verificada. Revisa las actualizaciones y los avisos antes de publicar; no se ha forzado una versión incompatible para ocultarlos.
 
@@ -77,18 +77,24 @@ docker compose exec frontend npm run typecheck
 docker compose exec frontend npm run build
 ```
 
-El backend usa Django con Django Unfold para el panel de administración, SQLite, Gunicorn y WhiteNoise. El frontend usa Nuxt, TypeScript, Tailwind CSS y DaisyUI, con VeeValidate y Yup disponibles para formularios y validación. La página pública permite solicitar boletas. Al enviar el formulario quedan reservadas y se abre la opción de enviar un mensaje preparado por WhatsApp al número configurado. El mensaje solo se envía cuando el visitante confirma en WhatsApp; los archivos no se adjuntan automáticamente. Las reservas no vencen automáticamente: revísalas desde el panel.
+El backend usa Django, Channels y Uvicorn, con Django Unfold para el panel, SQLite y WhiteNoise. Redis transporta avisos de actualización entre procesos. El frontend usa Nuxt, TypeScript, Tailwind CSS y DaisyUI, con VeeValidate y Yup disponibles para formularios y validación. La página pública permite solicitar boletas. Al enviar el formulario quedan reservadas y se abre la opción de enviar un mensaje preparado por WhatsApp al número configurado. El mensaje solo se envía cuando el visitante confirma en WhatsApp; los archivos no se adjuntan automáticamente. Las reservas no vencen automáticamente: revísalas desde el panel.
 
 
 ## Solicitudes y aprobación
 
 La persona selecciona números disponibles, introduce nombre y contacto y puede adjuntar un comprobante. El servidor reserva todos los números seleccionados en una sola operación y rechaza la solicitud completa si alguno ya está ocupado. Después se ofrece un enlace de WhatsApp con el mensaje preparado para el número `573225928238`; puede modificarse con la variable `NUXT_PUBLIC_WHATSAPP_NUMBER` del servicio frontend y reiniciando el contenedor. El enlace abre WhatsApp, no envía mensajes automáticamente ni adjunta archivos.
 
-En el panel, entra en **Solicitudes**, revisa la persona y el comprobante, selecciona la solicitud y elige la acción **Aprobar solicitudes seleccionadas** o **Rechazar solicitudes seleccionadas y liberar boletas**. Aprobar marca los números como comprados; rechazar los libera. Si el comprobante llega por WhatsApp, puedes añadirlo desde la ficha de la persona antes de aprobar. Las solicitudes sin resolver conservan su reserva hasta que se procesen.
+En el panel, entra en **Solicitudes**, revisa la persona y el comprobante, selecciona la solicitud y elige la acción **Aprobar solicitudes seleccionadas** o **Rechazar solicitudes seleccionadas y liberar boletas**. Aprobar marca los números como comprados; rechazar los libera. El listado muestra «Enviado con solicitud» cuando el comprador adjuntó un comprobante al formulario y «Archivo en ficha de persona» cuando hay un comprobante asociado a esa persona. Puedes filtrar por el primero. Si el comprobante llega por WhatsApp, puedes añadirlo desde la ficha de la persona antes de aprobar; esto no cambia el indicador de envío con la solicitud. Las solicitudes sin resolver conservan su reserva hasta que se procesen.
 
 La recepción de solicitudes es pública. Los comprobantes se limitan a 5 MB y su descarga requiere acceso autorizado al panel. La firma del archivo se revisa tanto en el formulario público como en el administrador; esa comprobación no reemplaza un antivirus.
 
 Si un número deja de estar disponible antes de guardar, el formulario público indica cuáles son y permite retirarlos o buscar otros conservando los datos y el comprobante seleccionados. En el panel de administración también se indican los números ocupados y se conservan el nombre, el contacto y las demás boletas seleccionadas; si se había elegido un comprobante, el navegador exige seleccionarlo nuevamente después de un error de validación.
+
+## Disponibilidad en tiempo real
+
+La página abre un WebSocket en `/ws/boletas/`. Cuando se reserva, aprueba, rechaza, modifica o importa una boleta, Django confirma la transacción y envía por Channels y Redis un aviso sin datos personales. El navegador vuelve a consultar la API para actualizar la cuadrícula y el porcentaje; si alguna selección se ocupó, la señala sin borrar los datos del formulario. Al volver a conectarse se actualiza de nuevo y, si Redis o el WebSocket fallan, se sigue consultando cada 30 segundos. La validación al reservar en la base de datos sigue siendo la que evita ventas simultáneas.
+
+El Compose de producción crea un Redis exclusivo para la rifa en la red interna; no publica su puerto y solo almacena avisos temporales. Los compradores y comprobantes siguen en el volumen de Django. Traefik envía solo `/ws/boletas/` al backend ASGI; las demás rutas públicas siguen pasando por Nuxt. El Compose de desarrollo expone el WebSocket únicamente en `127.0.0.1:8001`. Si el puerto está ocupado, cambia el mapeo y `NUXT_PUBLIC_WEBSOCKET_URL` en `compose.yaml`.
 
 ## Elegir números al azar
 
@@ -103,5 +109,7 @@ Cada solicitud pública crea una ficha de persona independiente, incluso si el c
 ## Importar compras en Excel
 
 En el panel de Django, entra en **Personas → Importar Excel** y sube un archivo `.xlsx` de máximo 1 MB. Debe tener las columnas `nombre`, `contacto` y `boleta`, con una boleta por fila; repite nombre y contacto cuando la persona tenga varias. Usa texto para el contacto y números entre 000 y 999 para las boletas. El importador marca las boletas como compradas, detecta conflictos y no guarda nada si hay errores. Repetir el mismo archivo no duplica las compras.
+
+En **Personas → Exportar compras a Excel** puedes descargar las compras aprobadas de ese ambiente con el mismo formato para importarlas en otro. Se exportan todas las compras, independientemente de los filtros de la lista; las reservas, solicitudes y archivos de comprobantes no se incluyen. La importación verifica que las boletas estén disponibles o ya correspondan a la misma persona. Si hay datos incompatibles con el importador, la exportación informa el problema para corregirlo antes de descargar.
 
 Los archivos privados de compradores se guardan fuera de Git y de las imágenes Docker; consérvalos de forma segura. No se incorpora ninguna compra personal automáticamente al crear una base nueva: importa el Excel desde el administrador.

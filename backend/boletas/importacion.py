@@ -8,6 +8,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from .models import Boleta, Persona
+from .notificaciones import notificar_boletas
 
 
 def normalizar_contacto(valor):
@@ -89,6 +90,7 @@ def importar_compras(archivo):
             if conflictos:
                 raise ValidationError(f"Boletas ocupadas: {', '.join(f'{n:03d}' for n in conflictos)}. No se importó nada.")
             cambios.append((registro, persona))
+        hubo_cambios = False
         for registro, persona in cambios:
             if persona is None:
                 persona = Persona.objects.create(nombre=registro['nombre'], contacto=registro['contacto'])
@@ -99,4 +101,7 @@ def importar_compras(archivo):
                 actualizada = Boleta.objects.filter(pk=boleta.pk, estado='disponible', persona__isnull=True, solicitud__isnull=True).update(persona=persona, estado='comprada', actualizada=timezone.now())
                 if actualizada != 1:
                     raise ValidationError(f'La boleta {numero:03d} dejó de estar disponible. No se importó nada.')
+                hubo_cambios = True
+        if hubo_cambios:
+            notificar_boletas()
     return len(registros), len(numeros)

@@ -90,6 +90,8 @@ async function enviar() {
     if (!token) throw new Error('No se pudo iniciar la protección del formulario.')
     solicitud.value = await $fetch<Respuesta>('/api/solicitudes/', { method: 'POST', body, headers: { 'X-CSRFToken': token } })
     seleccion.value = []
+    noDisponibles.value = []
+    error.value = ''
     await refresh()
   } catch (e: unknown) {
     const fallo = e as { data?: { error?: string; no_disponibles?: string[] } }
@@ -98,6 +100,66 @@ async function enviar() {
     if (noDisponibles.value.length) await refresh()
   } finally { enviando.value = false }
 }
+// El WebSocket solo avisa de cambios; la API sigue siendo la fuente de verdad.
+let socket: WebSocket | undefined
+let reconexion: ReturnType<typeof setTimeout> | undefined
+let consultaPeriodica: ReturnType<typeof setInterval> | undefined
+let esperando = 1000
+let desmontado = false
+let actualizando = false
+let consultaPendiente = false
+
+async function actualizarDisponibilidad() {
+  if (actualizando) { consultaPendiente = true; return }
+  actualizando = true
+  try {
+    do {
+      consultaPendiente = false
+      await refresh()
+      if (status.value !== 'success' || !data.value) continue
+      const libres = new Set(data.value.boletas.filter(b => b.estado === 'disponible').map(b => b.numero))
+      const ocupadas = seleccion.value.filter(numero => !libres.has(numero))
+      if (ocupadas.length) {
+        noDisponibles.value = ocupadas
+        error.value = 'Algunas boletas ya no están disponibles.'
+      } else if (noDisponibles.value.length) {
+        noDisponibles.value = []
+        error.value = ''
+      }
+    } while (consultaPendiente && !desmontado)
+  } finally { actualizando = false }
+}
+
+function conectarDisponibilidad() {
+  if (desmontado) return
+  const protocolo = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  const url = config.public.websocketUrl || `${protocolo}//${window.location.host}/ws/boletas/`
+  socket = new WebSocket(url)
+  socket.onopen = () => { esperando = 1000; void actualizarDisponibilidad() }
+  socket.onmessage = (evento) => {
+    try {
+      if (JSON.parse(evento.data)?.tipo === 'boletas_actualizadas') void actualizarDisponibilidad()
+    } catch { /* Ignorar mensajes que no corresponden a la aplicación. */ }
+  }
+  socket.onerror = () => socket?.close()
+  socket.onclose = () => {
+    if (desmontado) return
+    reconexion = setTimeout(conectarDisponibilidad, esperando)
+    esperando = Math.min(esperando * 2, 30000)
+  }
+}
+
+onMounted(() => {
+  conectarDisponibilidad()
+  // Recupera cambios perdidos o mantiene la página útil si Redis no está disponible.
+  consultaPeriodica = setInterval(() => void actualizarDisponibilidad(), 30000)
+})
+onBeforeUnmount(() => {
+  desmontado = true
+  if (reconexion) clearTimeout(reconexion)
+  if (consultaPeriodica) clearInterval(consultaPeriodica)
+  socket?.close()
+})
 </script>
 
 <template>
@@ -146,7 +208,7 @@ async function enviar() {
           <span class="flex items-center gap-1.5"><span class="size-3 rounded bg-[#e5cece]" aria-hidden="true" /> Vendida</span>
           <span class="flex items-center gap-1.5"><span class="size-3 rounded bg-[#78966e]" aria-hidden="true" /> Elegida</span>
         </div>
-        <div v-if="status === 'pending' || status === 'idle'" class="py-16 text-center text-sm text-[#8a9286]" role="status">Cargando números...</div>
+        <div v-if="(status === 'pending' || status === 'idle') && !data?.boletas.length" class="py-16 text-center text-sm text-[#8a9286]" role="status">Cargando números...</div>
         <div v-else-if="status === 'error'" class="alert alert-error text-sm" role="alert">No pudimos cargar las boletas. <button class="underline" @click="refresh()">Reintentar</button></div>
         <div v-else-if="!visibles.length" class="rounded-2xl bg-white py-14 text-center text-sm text-[#8a9286]">No encontramos ese número.</div>
         <div v-else class="grid grid-cols-5 gap-2 sm:grid-cols-8 md:grid-cols-10">

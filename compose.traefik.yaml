@@ -46,7 +46,7 @@ services:
   backend:
     image: ${BACKEND_IMAGE:-rifa-lorencita-backend:local}
     build: ./backend
-    command: sh -c "python manage.py migrate --noinput && exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --access-logfile -"
+    command: sh -c "python manage.py migrate --noinput && exec uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --workers 2 --ws-max-size 16384"
     environment:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Configura DJANGO_SECRET_KEY en .env}
       DJANGO_ALLOWED_HOSTS: ${APP_DOMAIN:?Configura APP_DOMAIN en .env}
@@ -54,8 +54,27 @@ services:
       DJANGO_TRUST_PROXY_CLIENT_IP: ${TRAEFIK_TRUST_CLIENT_IP:-false}
       DJANGO_DB_PATH: /data/db.sqlite3
       DJANGO_MEDIA_ROOT: /data/media
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      - redis
     volumes:
       - django_prod_data:/data
+    networks:
+      - default
+      - edge
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=${TRAEFIK_NETWORK:-platform-infra_edge}
+      - traefik.http.routers.rifa-lorencita-websocket.rule=Host(`${APP_DOMAIN}`) && Path(`/ws/boletas/`)
+      - traefik.http.routers.rifa-lorencita-websocket.entrypoints=websecure
+      - traefik.http.routers.rifa-lorencita-websocket.tls.certresolver=letsencrypt
+      - traefik.http.routers.rifa-lorencita-websocket.priority=1000
+      - traefik.http.routers.rifa-lorencita-websocket.service=rifa-lorencita-websocket
+      - traefik.http.services.rifa-lorencita-websocket.loadbalancer.server.port=8000
+    restart: unless-stopped
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
     labels:
       - traefik.enable=false
     restart: unless-stopped

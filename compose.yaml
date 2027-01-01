@@ -4,6 +4,7 @@ services:
       context: ./frontend
     environment:
       NUXT_BACKEND_URL: http://backend:8000
+      NUXT_PUBLIC_WEBSOCKET_URL: ws://localhost:8001/ws/boletas/
     ports:
       - "3001:3000"
     volumes:
@@ -15,15 +16,23 @@ services:
       - backend
   backend:
     build: ./backend
-    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    command: sh -c "python manage.py migrate && exec uvicorn config.asgi:application --host 0.0.0.0 --port 8000 --reload --ws-max-size 16384"
     environment:
       DJANGO_DEBUG: "true"
       DJANGO_SECRET_KEY: development-only-do-not-use-in-production
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,backend
       DJANGO_DB_PATH: /data/db.sqlite3
       DJANGO_MEDIA_ROOT: /data/media
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      - redis
     volumes:
       - ./backend:/app
       - django_dev_data:/data
+  redis:
+    image: redis:8-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
 volumes:
   django_dev_data:

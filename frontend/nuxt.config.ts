@@ -7,5 +7,5 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   vite: { plugins: [tailwindcss()] },
   typescript: { strict: true },
-  runtimeConfig: { backendUrl: 'http://localhost:8000', public: { whatsappNumber: '573225928238' } },
+  runtimeConfig: { backendUrl: 'http://localhost:8000', public: { whatsappNumber: '573225928238', websocketUrl: '' } },
 })

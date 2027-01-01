@@ -3,7 +3,8 @@ from django.contrib import admin, messages
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
+from django.http import HttpResponse
 from django.template.response import TemplateResponse
 from django.shortcuts import redirect
 from django.urls import path, reverse
@@ -11,6 +12,8 @@ from django.utils.html import format_html
 from unfold.admin import ModelAdmin, TabularInline
 from .models import Boleta, Comprobante, Persona, Solicitud
 from .importacion import importar_compras
+from .exportacion import exportar_compras
+from .notificaciones import notificar_boletas
 from .views import validar_firma_comprobante
 
 
@@ -123,7 +126,24 @@ class PersonaAdmin(ModelAdmin):
         js = ('boletas/aleatorias.js',)
 
     def get_urls(self):
-        return [path('importar-excel/', self.admin_site.admin_view(self.importar_excel), name='boletas_persona_importar')] + super().get_urls()
+        return [
+            path('importar-excel/', self.admin_site.admin_view(self.importar_excel), name='boletas_persona_importar'),
+            path('exportar-excel/', self.admin_site.admin_view(self.exportar_excel), name='boletas_persona_exportar'),
+        ] + super().get_urls()
+
+    def exportar_excel(self, request):
+        if not self.has_view_permission(request) or not self.admin_site._registry[Boleta].has_view_permission(request):
+            raise PermissionDenied
+        try:
+            datos = exportar_compras()
+        except ValidationError as exc:
+            self.message_user(request, f'No se pudo exportar un archivo compatible: {" ".join(exc.messages)}', messages.ERROR)
+            return redirect('admin:boletas_persona_changelist')
+        response = HttpResponse(datos, content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        response['Content-Disposition'] = 'attachment; filename="compras-rifa.xlsx"'
+        response['Cache-Control'] = 'private, no-store'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
 
     def importar_excel(self, request):
         if not self.has_add_permission(request) or not self.has_change_permission(request):
@@ -180,14 +200,16 @@ class PersonaAdmin(ModelAdmin):
     def save_related(self, request, form, formsets, change):
         persona = form.instance
         selected = list(form.cleaned_data['boletas'].values_list('pk', flat=True))
-        Boleta.objects.filter(persona=persona).exclude(solicitud__estado=Solicitud.Estado.PENDIENTE).exclude(pk__in=selected).update(persona=None, solicitud=None, estado=Boleta.Estado.DISPONIBLE)
-        Boleta.objects.filter(pk__in=selected, persona__isnull=True, estado=Boleta.Estado.DISPONIBLE).update(persona=persona, estado=Boleta.Estado.COMPRADA)
+        liberadas = Boleta.objects.filter(persona=persona).exclude(solicitud__estado=Solicitud.Estado.PENDIENTE).exclude(pk__in=selected).update(persona=None, solicitud=None, estado=Boleta.Estado.DISPONIBLE)
+        asignadas = Boleta.objects.filter(pk__in=selected, persona__isnull=True, estado=Boleta.Estado.DISPONIBLE).update(persona=persona, estado=Boleta.Estado.COMPRADA)
         # El formulario solo ofrece boletas libres o ya asignadas a esta persona.
         # La transacción del administrador revierte la operación si una cambió entretanto.
         if Boleta.objects.filter(pk__in=selected, persona=persona).count() != len(selected):
             ocupadas = Boleta.objects.filter(pk__in=selected).exclude(persona=persona).order_by('numero')
             raise BoletasOcupadas([f'{boleta.numero:03d}' for boleta in ocupadas])
         super().save_related(request, form, formsets, change)
+        if liberadas or asignadas:
+            notificar_boletas()
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -211,6 +233,11 @@ class BoletaAdmin(ModelAdmin):
             return ('numero_formato', 'estado', 'persona', 'actualizada')
         return self.readonly_fields
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if any(field in form.changed_data for field in ('estado', 'persona')):
+            notificar_boletas()
+
     def has_add_permission(self, request):
         return False
 
@@ -218,14 +245,42 @@ class BoletaAdmin(ModelAdmin):
         return False
 
 
+class ComprobanteSolicitudFilter(admin.SimpleListFilter):
+    title = 'comprobante en solicitud'
+    parameter_name = 'comprobante_enviado'
+
+    def lookups(self, request, model_admin):
+        return [('si', 'Enviado con la solicitud'), ('no', 'No enviado con la solicitud')]
+
+    def queryset(self, request, queryset):
+        if self.value() == 'si':
+            return queryset.filter(comprobante__isnull=False)
+        if self.value() == 'no':
+            return queryset.filter(comprobante__isnull=True)
+        return queryset
+
+
 @admin.register(Solicitud)
 class SolicitudAdmin(ModelAdmin):
-    list_display = ('id', 'persona', 'numeros_display', 'estado', 'creada')
-    list_filter = ('estado',)
+    list_display = ('id', 'persona', 'numeros_display', 'estado', 'comprobante_enviado', 'comprobante_en_persona', 'creada')
+    list_filter = ('estado', ComprobanteSolicitudFilter)
     search_fields = ('persona__nombre', 'persona__contacto')
     readonly_fields = ('persona_enlace', 'numeros_display', 'estado', 'creada', 'comprobante_enlace')
     fields = readonly_fields
     actions = ('aprobar', 'rechazar')
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related('persona', 'comprobante').annotate(
+            persona_tiene_comprobante=Exists(Comprobante.objects.filter(persona_id=OuterRef('persona_id')))
+        )
+
+    @admin.display(description='Enviado con solicitud', boolean=True)
+    def comprobante_enviado(self, obj):
+        return bool(obj.comprobante_id)
+
+    @admin.display(description='Archivo en ficha de persona', boolean=True)
+    def comprobante_en_persona(self, obj):
+        return obj.persona_tiene_comprobante
 
     @admin.display(description='Boletas')
     def numeros_display(self, obj):
@@ -239,6 +294,8 @@ class SolicitudAdmin(ModelAdmin):
     def comprobante_enlace(self, obj):
         if obj.comprobante_id:
             return format_html('<a href="{}">Descargar comprobante</a>', reverse('comprobante', args=[obj.comprobante_id]))
+        if obj.persona.comprobantes.exists():
+            return 'No enviado con la solicitud; hay archivos en la ficha de la persona.'
         return 'No enviado; puedes añadirlo en la ficha de la persona.'
 
     @admin.action(description='Aprobar solicitudes seleccionadas')
@@ -265,6 +322,8 @@ class SolicitudAdmin(ModelAdmin):
                     solicitud.estado = Solicitud.Estado.RECHAZADA
                 solicitud.save(update_fields=['estado'])
                 count += 1
+            if count:
+                notificar_boletas()
         self.message_user(request, f'Solicitudes procesadas: {count}.', messages.SUCCESS)
 
     def has_add_permission(self, request):

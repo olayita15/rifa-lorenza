@@ -262,6 +262,55 @@ class BoletaTests(TestCase):
         response = self.client.post(url, {'archivo': SimpleUploadedFile('falso.xlsx', b'no es excel')})
         self.assertContains(response, 'no es un Excel')
 
+    def test_exportar_excel_permite_importar_compras_y_excluye_reservas(self):
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from .importacion import importar_compras
+
+        persona = Persona.objects.create(nombre='=Cliente', contacto='+573001234567')
+        Boleta.objects.filter(numero__in=[7, 101]).update(estado='comprada', persona=persona)
+        Boleta.objects.filter(numero=8).update(estado='reservada', persona=persona)
+        url = reverse('admin:boletas_persona_exportar')
+        self.assertEqual(self.client.get(url).status_code, 302)
+        self.client.force_login(self.user)
+        self.assertContains(self.client.get(reverse('admin:boletas_persona_changelist')), 'Exportar compras a Excel')
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('attachment', response['Content-Disposition'])
+        self.assertIn('no-store', response['Cache-Control'])
+        libro = load_workbook(BytesIO(response.content), data_only=False)
+        filas = list(libro.active.iter_rows())
+        self.assertEqual([[c.value for c in fila] for fila in filas], [
+            ['nombre', 'contacto', 'boleta'],
+            ['=Cliente', '+573001234567', '007'],
+            ['=Cliente', '+573001234567', '101'],
+        ])
+        self.assertEqual(filas[1][0].data_type, 's')
+        libro.close()
+        Boleta.objects.filter(numero__in=[7, 8, 101]).update(estado='disponible', persona=None)
+        persona.delete()
+        personas, boletas = importar_compras(SimpleUploadedFile('compras.xlsx', response.content))
+        self.assertEqual((personas, boletas), (1, 2))
+        self.assertEqual(list(Boleta.objects.filter(estado='comprada').values_list('numero', flat=True)), [7, 101])
+        self.assertEqual(Boleta.objects.get(numero=8).estado, 'disponible')
+
+    def test_exportacion_exige_permisos_y_detecta_datos_incompatibles(self):
+        from django.contrib.auth.models import Permission
+        usuario = get_user_model().objects.create_user('personal', password='clave', is_staff=True)
+        usuario.user_permissions.add(Permission.objects.get(codename='view_persona'))
+        url = reverse('admin:boletas_persona_exportar')
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.client.force_login(self.user)
+        response = self.client.get(url, follow=True)
+        self.assertContains(response, 'El archivo no contiene compras')
+        persona1 = Persona.objects.create(nombre='Ana', contacto='@ana')
+        persona2 = Persona.objects.create(nombre='Ana', contacto='@otro')
+        Boleta.objects.filter(numero=3).update(estado='comprada', persona=persona1)
+        Boleta.objects.filter(numero=4).update(estado='comprada', persona=persona2)
+        response = self.client.get(url, follow=True)
+        self.assertContains(response, 'nombre o contacto aparece con datos diferentes')
+
     def test_api_acepta_dominio_publico_validado_por_proxy(self):
         from django.test import override_settings
         with override_settings(DEBUG=False, ALLOWED_HOSTS=['rifa.example'], USE_X_FORWARDED_HOST=True, SECURE_SSL_REDIRECT=True, SECURE_PROXY_SSL_HEADER=('HTTP_X_FORWARDED_PROTO', 'https')):
@@ -303,3 +352,122 @@ class ProteccionesTest(TestCase):
         form = ComprobanteForm(files={'archivo': archivo})
         self.assertFalse(form.is_valid())
         self.assertIn('archivo', form.errors)
+
+
+class ComprobantesAdminTests(TestCase):
+    def setUp(self):
+        self.user = get_user_model().objects.create_superuser('admin-prueba', 'admin@example.com', 'clave-segura-123')
+        self.client.force_login(self.user)
+
+    def test_indica_si_el_comprobante_llego_con_solicitud_o_esta_en_ficha(self):
+        from .models import Solicitud
+        con = Persona.objects.create(nombre='Con archivo', contacto='111')
+        manual = Persona.objects.create(nombre='Archivo en ficha', contacto='222')
+        sin = Persona.objects.create(nombre='Sin archivo', contacto='333')
+        archivo_con = Comprobante.objects.create(persona=con, archivo=SimpleUploadedFile('pago.pdf', b'%PDF-1.4 ejemplo'))
+        archivo_manual = Comprobante.objects.create(persona=manual, archivo=SimpleUploadedFile('pago.pdf', b'%PDF-1.4 ejemplo'))
+        self.addCleanup(archivo_con.archivo.delete, False)
+        self.addCleanup(archivo_manual.archivo.delete, False)
+        Solicitud.objects.create(persona=con, comprobante=archivo_con, numeros=['001'])
+        solicitud_manual = Solicitud.objects.create(persona=manual, numeros=['002'])
+        Solicitud.objects.create(persona=sin, numeros=['003'])
+        url = reverse('admin:boletas_solicitud_changelist')
+        respuesta = self.client.get(url)
+        self.assertContains(respuesta, 'Enviado con solicitud')
+        self.assertContains(respuesta, 'Archivo en ficha de persona')
+        filas = {s.persona.nombre: s for s in respuesta.context['cl'].result_list}
+        self.assertTrue(filas['Con archivo'].comprobante_id)
+        self.assertTrue(filas['Archivo en ficha'].persona_tiene_comprobante)
+        self.assertFalse(filas['Archivo en ficha'].comprobante_id)
+        self.assertFalse(filas['Sin archivo'].persona_tiene_comprobante)
+        detalle = self.client.get(reverse('admin:boletas_solicitud_change', args=[solicitud_manual.pk]))
+        self.assertContains(detalle, 'hay archivos en la ficha de la persona')
+        filtrada = self.client.get(url, {'comprobante_enviado': 'si'})
+        self.assertEqual([s.persona.nombre for s in filtrada.context['cl'].result_list], ['Con archivo'])
+
+
+class NotificacionesTests(TestCase):
+    def test_aviso_se_publica_solo_despues_de_confirmar(self):
+        from unittest.mock import patch
+        from .notificaciones import notificar_boletas
+        with patch('boletas.notificaciones.async_to_sync') as enviar:
+            with self.captureOnCommitCallbacks(execute=True) as callbacks:
+                notificar_boletas()
+                self.assertEqual(enviar.call_count, 0)
+            self.assertEqual(len(callbacks), 1)
+            enviar.return_value.assert_called_once_with('boletas', {'type': 'boletas.actualizadas'})
+
+    def test_no_se_publica_aviso_si_la_transaccion_se_revierte(self):
+        from django.db import transaction
+        from .notificaciones import notificar_boletas
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            try:
+                with transaction.atomic():
+                    notificar_boletas()
+                    raise ValueError('cancelar')
+            except ValueError:
+                pass
+        self.assertEqual(callbacks, [])
+
+    def test_admin_al_aprobar_programa_actualizacion(self):
+        from unittest.mock import patch
+        from .models import Solicitud
+        admin = get_user_model().objects.create_superuser('admin-live', 'admin@example.com', 'clave-segura-123')
+        self.client.force_login(admin)
+        respuesta = self.client.post(reverse('crear_solicitud'), {'nombre': 'Ana', 'contacto': '123', 'boletas': '["004"]'})
+        solicitud = Solicitud.objects.get(pk=respuesta.json()['id'])
+        with patch('boletas.admin.notificar_boletas') as notificar:
+            self.client.post(reverse('admin:boletas_solicitud_changelist'), {'action': 'aprobar', '_selected_action': [solicitud.pk]})
+            notificar.assert_called_once()
+            self.assertEqual(Boleta.objects.get(numero=4).estado, 'comprada')
+
+    def test_reserva_exitosa_programa_aviso_pero_conflicto_no(self):
+        from unittest.mock import patch
+        with patch('boletas.views.notificar_boletas') as notificar:
+            respuesta = self.client.post(reverse('crear_solicitud'), {'nombre': 'Ana', 'contacto': '123', 'boletas': '["001"]'})
+            self.assertEqual(respuesta.status_code, 201)
+            notificar.assert_called_once()
+            notificar.reset_mock()
+            respuesta = self.client.post(reverse('crear_solicitud'), {'nombre': 'Ana', 'contacto': '123', 'boletas': '["001"]'})
+            self.assertEqual(respuesta.status_code, 409)
+            notificar.assert_not_called()
+
+    def test_websocket_publica_solo_evento_y_rechaza_origen_ajeno(self):
+        import asyncio
+        from asgiref.testing import ApplicationCommunicator
+        from channels.layers import get_channel_layer
+        from django.test import override_settings
+        from channels.routing import URLRouter
+        from channels.security.websocket import AllowedHostsOriginValidator
+        from django.urls import path
+        from .consumers import BoletasConsumer
+
+        async def comprobar():
+            application = AllowedHostsOriginValidator(URLRouter([path('ws/boletas/', BoletasConsumer.as_asgi())]))
+            def conexion(origen):
+                return ApplicationCommunicator(application, {
+                    'type': 'websocket', 'asgi': {'version': '3.0'},
+                    'path': '/ws/boletas/', 'query_string': b'',
+                    'headers': [(b'host', b'rifa.example'), (b'origin', origen)],
+                    'client': ('127.0.0.1', 12345), 'server': ('rifa.example', 443),
+                    'scheme': 'wss', 'subprotocols': [],
+                })
+            mala = conexion(b'https://otro.example')
+            await mala.send_input({'type': 'websocket.connect'})
+            self.assertEqual((await mala.receive_output())['type'], 'websocket.close')
+            await mala.wait()
+            buena = conexion(b'https://rifa.example')
+            await buena.send_input({'type': 'websocket.connect'})
+            self.assertEqual((await buena.receive_output())['type'], 'websocket.accept')
+            await get_channel_layer().group_send('boletas', {'type': 'boletas.actualizadas'})
+            evento = await buena.receive_output()
+            self.assertEqual(json.loads(evento['text']), {'tipo': 'boletas_actualizadas'})
+            await buena.send_input({'type': 'websocket.receive', 'text': '{}'})
+            self.assertEqual(await buena.receive_output(), {'type': 'websocket.close', 'code': 1008})
+            await buena.send_input({'type': 'websocket.disconnect', 'code': 1008})
+            await buena.wait()
+
+        with override_settings(DEBUG=False, ALLOWED_HOSTS=['rifa.example'], CHANNEL_LAYERS={
+            'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'},
+        }):
+            asyncio.run(comprobar())

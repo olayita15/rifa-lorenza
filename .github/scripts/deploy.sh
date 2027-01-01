@@ -16,7 +16,7 @@ cat > .images.next.env <<END
 FRONTEND_IMAGE=$prefix-frontend:$revision
 BACKEND_IMAGE=$prefix-backend:$revision
 END
-docker compose --project-directory "$directory" --env-file .env --env-file .images.next.env -f "$stage/compose.traefik.yaml" pull frontend backend
+docker compose --project-directory "$directory" --env-file .env --env-file .images.next.env -f "$stage/compose.traefik.yaml" pull frontend backend redis
 cp "$stage/compose.traefik.yaml" compose.traefik.yaml
 compose=(docker compose --env-file .env --env-file .images.next.env -f compose.traefik.yaml)
 "${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 120

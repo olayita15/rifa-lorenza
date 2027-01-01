@@ -4,6 +4,7 @@ from django.http import FileResponse, JsonResponse, Http404
 from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET
 from .models import Boleta, Comprobante
+from .notificaciones import notificar_boletas
 
 
 @require_GET
@@ -103,6 +104,7 @@ def crear_solicitud(request):
                 archivo_guardado = comprobante.archivo
                 solicitud.comprobante = comprobante
                 solicitud.save(update_fields=['comprobante'])
+            notificar_boletas()
     except BoletasNoDisponibles as exc:
         return JsonResponse({'error': 'Algunas boletas ya no están disponibles.', 'no_disponibles': exc.numeros}, status=409)
     except OperationalError:
